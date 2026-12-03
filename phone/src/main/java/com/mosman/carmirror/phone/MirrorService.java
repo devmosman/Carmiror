@@ -188,6 +188,8 @@ public class MirrorService extends Service {
         listenerRegistered = true;
         new Thread(this::acceptLoop, "cm-accept").start();
         new Thread(this::beaconLoop, "cm-beacon").start();
+        new Thread(this::accessoryLoop, "cm-usb").start();
+        mainHandler.postDelayed(idleCheck, 15000);
         running = true;
         instance = this;
         tryOpenAccessory();
@@ -199,6 +201,7 @@ public class MirrorService extends Service {
         stopped = true;
         running = false;
         instance = null;
+        mainHandler.removeCallbacks(idleCheck);
         clientInfo = null;
         if (listenerRegistered) {
             displayManager.unregisterDisplayListener(displayListener);
@@ -246,8 +249,8 @@ public class MirrorService extends Service {
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("CarMirror is sharing your screen")
-                .setContentText("Open the app to stop.")
+                .setContentTitle("CarMirror is on")
+                .setContentText("Shares the screen when the car connects. Open the app to stop.")
                 .setContentIntent(open)
                 .setOngoing(true)
                 .build();
@@ -407,7 +410,8 @@ public class MirrorService extends Service {
      */
     private void reconfigure(boolean force) {
         synchronized (lock) {
-            if (stopped || projection == null) {
+            if (stopped || projection == null || encoder == null) {
+                // Paused (no car connected): the next start picks up the new shape and settings.
                 return;
             }
             int[] size = computeSize();
@@ -523,6 +527,17 @@ public class MirrorService extends Service {
         Client old;
         synchronized (lock) {
             old = client;
+            if (encoder == null) {
+                // Capture was paused while no car was connected; start it again.
+                try {
+                    startPipelineLocked();
+                } catch (IOException | RuntimeException e) {
+                    Log.e(TAG, "Could not resume capture", e);
+                    fresh.close();
+                    mainHandler.post(() -> stopSelf());
+                    return;
+                }
+            }
             fresh.sendConfig(width, height);
             fresh.sendCaps(TouchService.isEnabled());
             byte[] config = codecConfig;
@@ -546,7 +561,7 @@ public class MirrorService extends Service {
      * allowed CarMirror to use it, the accessory is a plain byte stream to the car app.
      */
     void tryOpenAccessory() {
-        worker.execute(() -> {
+        runOnWorker(() -> {
             if (stopped) {
                 return;
             }
@@ -589,6 +604,43 @@ public class MirrorService extends Service {
                 client = null;
                 clientInfo = null;
                 setWake(false);
+                mainHandler.postDelayed(idleCheck, 5000);
+            }
+        }
+    }
+
+    /**
+     * With no car connected there is nobody to watch, so the encoder is stopped to save
+     * battery. The screen-sharing permission stays alive, which is what lets the next
+     * connection start without asking again.
+     */
+    private final Runnable idleCheck = () -> runOnWorker(() -> {
+        synchronized (lock) {
+            if (!stopped && client == null && encoder != null) {
+                stopEncoderLocked();
+                Log.i(TAG, "No car connected, capture paused");
+            }
+        }
+    });
+
+    private void runOnWorker(Runnable task) {
+        try {
+            worker.execute(task);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // The service is shutting down.
+        }
+    }
+
+    /** Notices a cable connection even when the app's screen is not open. */
+    private void accessoryLoop() {
+        while (!stopped) {
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                return;
+            }
+            if (usbClient == null) {
+                tryOpenAccessory();
             }
         }
     }

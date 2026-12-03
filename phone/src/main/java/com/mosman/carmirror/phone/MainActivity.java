@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.hardware.usb.UsbAccessory;
 import android.hardware.usb.UsbManager;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,6 +21,7 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -34,6 +36,8 @@ import java.util.Enumeration;
 public class MainActivity extends Activity {
     private static final int REQUEST_CAPTURE = 1;
     private static final int REQUEST_NOTIFICATIONS = 2;
+    private static final String PREF_WHOLE_SCREEN = "wholeScreen";
+    private static final String PREF_HIDE = "hideAfterStart";
     private static final String ACTION_USB_PERMISSION = "com.mosman.carmirror.phone.USB_PERMISSION";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -144,6 +148,21 @@ public class MainActivity extends Activity {
         });
         column.addView(fps, buttonParams());
 
+        // Saved choices for how mirroring starts.
+        CheckBox wholeScreen = new CheckBox(this);
+        wholeScreen.setText("Always share the whole screen (skip the app-or-screen question)");
+        wholeScreen.setChecked(prefs.getBoolean(PREF_WHOLE_SCREEN, true));
+        wholeScreen.setOnCheckedChangeListener((button, checked) ->
+                prefs.edit().putBoolean(PREF_WHOLE_SCREEN, checked).apply());
+        column.addView(wholeScreen);
+
+        CheckBox hide = new CheckBox(this);
+        hide.setText("Hide this app when mirroring starts");
+        hide.setChecked(prefs.getBoolean(PREF_HIDE, true));
+        hide.setOnCheckedChangeListener((button, checked) ->
+                prefs.edit().putBoolean(PREF_HIDE, checked).apply());
+        column.addView(hide);
+
         TextView help = new TextView(this);
         help.setTextSize(14);
         help.setPadding(0, dp(20), 0, 0);
@@ -153,7 +172,10 @@ public class MainActivity extends Activity {
                 + "   Wi-Fi: turn on this phone's hotspot and connect the car to it.\n"
                 + "2. Tap Start mirroring and allow screen sharing (choose the whole screen).\n"
                 + "3. The picture appears on the car screen.\n\n"
-                + "Over the cable you can also control the phone from the car screen. ";
+                + "Over the cable you can also control the phone from the car screen.\n\n"
+                + "To skip the prompts next time: when Android asks whether to open CarMirror "
+                + "for the car, tick Always. Leave mirroring on when you unplug, and the next "
+                + "time you plug in it starts by itself. ";
         if (touchSupported) {
             help.setText(steps
                     + "Over Wi-Fi, touch control needs the CarMirror touch control service "
@@ -194,7 +216,9 @@ public class MainActivity extends Activity {
         }
         MirrorService service = MirrorService.instance;
         if (service != null) {
+            // Mirroring is already on: connect the cable and get out of the way.
             service.tryOpenAccessory();
+            hideIfWanted();
         } else if (attached && !MirrorService.running) {
             // Go straight to the screen-sharing prompt.
             toggleMirroring();
@@ -243,7 +267,24 @@ public class MainActivity extends Activity {
         } else {
             MediaProjectionManager manager =
                     (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-            startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_CAPTURE);
+            boolean wholeScreen = getSharedPreferences(MirrorService.PREFS, MODE_PRIVATE)
+                    .getBoolean(PREF_WHOLE_SCREEN, true);
+            Intent capture;
+            if (Build.VERSION.SDK_INT >= 34 && wholeScreen) {
+                // Android 14+: ask for the whole screen only, so there is no choice to make.
+                capture = manager.createScreenCaptureIntent(
+                        MediaProjectionConfig.createConfigForDefaultDisplay());
+            } else {
+                capture = manager.createScreenCaptureIntent();
+            }
+            startActivityForResult(capture, REQUEST_CAPTURE);
+        }
+    }
+
+    /** Sends this app to the background so the phone shows what the user wants mirrored. */
+    private void hideIfWanted() {
+        if (getSharedPreferences(MirrorService.PREFS, MODE_PRIVATE).getBoolean(PREF_HIDE, true)) {
+            moveTaskToBack(true);
         }
     }
 
@@ -256,6 +297,7 @@ public class MainActivity extends Activity {
             service.putExtra(MirrorService.EXTRA_RESULT_DATA, data);
             startForegroundService(service);
             handler.postDelayed(this::refresh, 500);
+            hideIfWanted();
         }
     }
 

@@ -46,6 +46,13 @@ The cable link uses the Android Open Accessory protocol, like Android Auto. Touc
 3. Car: open CarMirror Car. It finds the phone by itself. If it does not, tap the gear and type the address shown in the phone app.
 4. Touch control over Wi-Fi needs the Touch build: in the phone app tap **Enable touch control** and switch on "CarMirror touch control". If Android greys it out, open the phone app's App info, tap the three dots, and choose **Allow restricted settings**.
 
+**Starting with fewer prompts (phone app):**
+
+- "Always share the whole screen" (on by default) skips Android's app-or-screen question on Android 14 and later. Android still shows its own confirmation each time screen sharing starts; apps cannot remove that.
+- "Hide this app when mirroring starts" (on by default) sends CarMirror to the background so the phone shows what you want mirrored.
+- When Android asks whether to open CarMirror for the car, tick **Always**, and do the same for the USB prompts on the car screen.
+- Leave mirroring on when you unplug. Capture pauses while no car is connected, and the next time you plug in (with the phone unlocked) it starts by itself with no prompt. If the phone restarts, the app is stopped, or Android ends screen sharing, the confirmation is needed once again.
+
 **Picture quality:** choose Low, Medium, High or Full in the phone app. It applies straight away. Lower is faster.
 
 **Smoothness:** choose 20, 30 (default) or 60 frames a second in the phone app. 60 looks smoothest but is the heaviest for the car to decode; if the picture stutters, go lower.
